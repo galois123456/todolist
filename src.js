@@ -2,6 +2,7 @@ import { createSaveStatus } from './save-status.js';
 import { installStickyHeader } from './sticky-header.js';
 import { createPreferences } from './preferences.js';
 import { dueInPeriod, compareTasks } from './task-filters.js';
+import { clearCompletedTasks } from './completed-tasks.js';
 import { createTaskAttachments } from './task-attachments.js';
 import { validateAttachments } from './task-attachments-model.js';
 import { createTimetableList } from './timetable-list.js';
@@ -31,7 +32,7 @@ const holidayYears = new Map();
 let weekStart = localStorage.getItem('school-todo-week-start') === 'sunday' ? 'sunday' : 'monday';
 let timetableWeekStart = localStorage.getItem('school-todo-timetable-week-start') || weekStart;
 if (!['sunday','monday','weekdays'].includes(timetableWeekStart)) timetableWeekStart = weekStart;
-const state = { user: null, tasks: [], categories: [], view: 'list', month: new Date(new Date().getFullYear(), new Date().getMonth(), 1), selected: localDate(new Date()), editId: null, authMode: 'login', loading: false };
+const state = { user: null, tasks: [], categories: [], view: 'list', month: new Date(new Date().getFullYear(), new Date().getMonth(), 1), selected: localDate(new Date()), editId: null, authMode: 'login', loading: false, completedDelete: null };
 const attachments=createTaskAttachments({db,getUser:()=>state.user});
 const priorityName = { high: '높음', medium: '보통', low: '낮음' };
 const $views = { list: $('listView'), calendar: $('calendarView'), input: $('inputView'), settings: $('settingsView'), notes: $('notesView'), timetable: $('timetableView') };
@@ -100,7 +101,7 @@ $('timetableWeekSelect').onchange = event => {
   preferences.patch({timetableWeekStart:value});
 };
 
-function showAuth() { saveStatus.reset(); preferences.reset(); attachments.reset(); timetableList.reset(); notes.reset(); timetable.reset(); $('auth').hidden = false; $('app').hidden = true; $('authMessage').textContent = ''; }
+function showAuth() { state.completedDelete = null; saveStatus.reset(); preferences.reset(); attachments.reset(); timetableList.reset(); notes.reset(); timetable.reset(); $('auth').hidden = false; $('app').hidden = true; $('authMessage').textContent = ''; }
 function showApp() { $('auth').hidden = true; $('app').hidden = false; $('accountEmail').textContent = state.user?.email || ''; }
 function setAuthMode(mode) {
   state.authMode = mode;
@@ -142,6 +143,7 @@ $('signOut').onclick = async () => {
 
 async function enter(user) {
   if (state.user?.id === user.id && !$('app').hidden) return;
+  if (state.user?.id !== user.id) state.completedDelete = null;
   state.user = user; showApp(); switchView('list');
   const controls=['search','sort','statusFilter','categoryFilter','sourceFilter','themeButton','themeSelect','weekStartSelect','timetableWeekSelect'];
   controls.forEach(id=>$(id).disabled=true);
@@ -149,22 +151,27 @@ async function enter(user) {
   finally{controls.forEach(id=>$(id).disabled=false);renderTasks();}
 }
 async function loadData() {
-  if (!state.user) return;
+  const owner = state.user?.id;
+  if (!owner) return false;
   try {
-    let categories = checked(await db.from('todo_categories').select('*').eq('user_id', state.user.id).order('created_at', { ascending: true }));
-    if (!categories.length && !localStorage.getItem(`school-todo-categories-initialized-${state.user.id}`)) {
-      const values = ['행정', '수업', '학급관리'].map(name => ({ name, user_id: state.user.id }));
+    let categories = checked(await db.from('todo_categories').select('*').eq('user_id', owner).order('created_at', { ascending: true }));
+    if (state.user?.id !== owner) return false;
+    if (!categories.length && !localStorage.getItem(`school-todo-categories-initialized-${owner}`)) {
+      const values = ['행정', '수업', '학급관리'].map(name => ({ name, user_id: owner }));
       checked(await db.from('todo_categories').upsert(values, { onConflict: 'user_id,name' }));
-      categories = checked(await db.from('todo_categories').select('*').eq('user_id', state.user.id).order('created_at', { ascending: true }));
+      if (state.user?.id !== owner) return false;
+      categories = checked(await db.from('todo_categories').select('*').eq('user_id', owner).order('created_at', { ascending: true }));
     }
-    localStorage.setItem(`school-todo-categories-initialized-${state.user.id}`, '1');
+    if (state.user?.id !== owner) return false;
+    localStorage.setItem(`school-todo-categories-initialized-${owner}`, '1');
     const tasks = [];
     for (let from = 0; ; from += 500) {
-      const page = checked(await db.from('todo_tasks').select('id,user_id,category_id,title,note,priority,start_date,due_date,start_time,due_time,completed,created_at,updated_at,legacy_id,is_lunar,yearly_repeat,lunar_leap,lunar_start,lunar_due').eq('user_id', state.user.id).order('created_at', { ascending: false }).range(from, from + 499));
+      const page = checked(await db.from('todo_tasks').select('id,user_id,category_id,title,note,priority,start_date,due_date,start_time,due_time,completed,created_at,updated_at,legacy_id,is_lunar,yearly_repeat,lunar_leap,lunar_start,lunar_due').eq('user_id', owner).order('created_at', { ascending: false }).range(from, from + 499));
+      if (state.user?.id !== owner) return false;
       tasks.push(...page); if (page.length < 500) break;
     }
-    state.categories = categories; state.tasks = tasks; showNotice(''); renderAll();
-  } catch (error) { showNotice(`데이터를 불러오지 못했습니다: ${errorText(error)}. SQL 설정을 확인하세요.`, true); }
+    state.categories = categories; state.tasks = tasks; showNotice(''); renderAll(); return true;
+  } catch (error) { if (state.user?.id === owner) showNotice(`데이터를 불러오지 못했습니다: ${errorText(error)}. SQL 설정을 확인하세요.`, true); return false; }
 }
 if (!db) {
   $('setupError').hidden = false;
@@ -247,7 +254,9 @@ function renderTasks() {
   $('shownCount').textContent = `${items.length}건`;
   const taskCard = t => `<article class="task-card ${t.completed ? 'done' : ''} ${isOverdue(t) ? 'overdue' : ''} priority-${t.priority}"><div class="task-body"><button type="button" class="task-name" data-edit="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button><div class="task-meta"><span class="category-name" style="${categoryStyle(t.category_id)}">${escapeHtml(categoryName(t.category_id))}</span><span>중요도 ${priorityName[t.priority]}</span><span>시작 ${escapeHtml(taskDateLabel(t, 'start'))}</span><span>마감 ${escapeHtml(taskDateLabel(t, 'due'))}</span>${t.yearly_repeat ? '<span>매년 반복</span>' : ''}${isOverdue(t) ? '<span>기한 초과</span>' : ''}</div></div><div class="task-actions"><button type="button" class="complete-btn" data-toggle="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)} ${t.completed ? '되돌리기' : '완료'}">${t.completed ? '되돌리기' : '완료'}</button>${t.completed ? `<button type="button" class="delete-completed" data-delete="${escapeHtml(t.id)}">삭제</button>` : ''}</div></article>`;
   const active = items.filter(t => !t.completed), done = items.filter(t => t.completed);
-  $('taskList').innerHTML = (active.length ? active.map(taskCard).join('') : '<div class="empty">진행 중인 일정이 없습니다.</div>') + (done.length ? `<div class="completed-section"><h3>완료한 일정</h3>${done.map(taskCard).join('')}</div>` : '');
+  // Keep the cleanup available even if only past timetable details remain.
+  const completedSection = `<div class="completed-section"><div class="completed-heading"><h3>완료한 일정</h3><button type="button" class="clear-completed" data-clear-completed aria-label="완료한 일정과 지난 시간표 세부사항 전체 삭제" title="완료한 일정과 지난 시간표 세부사항을 정리합니다" ${state.completedDelete ? 'disabled' : ''}>전체 삭제</button></div>${done.map(taskCard).join('')}</div>`;
+  $('taskList').innerHTML = (active.length ? active.map(taskCard).join('') : '<div class="empty">진행 중인 일정이 없습니다.</div>') + completedSection;
   timetableList.renderAll($('taskList').innerHTML,items.length);
 }
 ['search', 'statusFilter', 'categoryFilter', 'sort'].forEach(id => $(id).addEventListener('input', () => {renderTasks();if(id==='sort')renderCalendar();preferences.patch({[id]:$(id).value});}));
@@ -515,6 +524,57 @@ $('jsonInput').onchange = e => handleFile(e.target, async text => {
 });
 
 // 완료 일정 삭제
+$('taskList').addEventListener('click', event => {
+  const button = event.target.closest('[data-clear-completed]');
+  if (button) void deleteAllCompleted(button);
+});
+async function deleteAllCompleted(button) {
+  const owner = state.user?.id;
+  if (!owner || state.loading || state.completedDelete) return;
+  const token = state.completedDelete = {};
+  const isCurrent = () => state.completedDelete === token && state.user?.id === owner;
+  const getVisibleIds = () => new Set(Array.from($('taskList').querySelectorAll('.completed-section [data-delete]'), el => el.dataset.delete));
+  button.disabled = true;
+  const removed = new Set();
+  const removedDetails = [];
+  let message, failed = false;
+  try {
+    try {
+      const ask = text => !$('listView').hidden && !!$('taskList').querySelector('[data-clear-completed]') && window.confirm(text);
+      const result = await clearCompletedTasks({ db, owner, today: localDate(new Date()), getVisibleIds, isCurrent, ask, onDeleted: (kind, rows) => {
+        if (kind === 'details') removedDetails.push(...rows);
+        else {
+          for (const row of rows) removed.add(row.id);
+          if (removed.has(state.editId)) prepareTask();
+        }
+      } });
+      if (!result || !isCurrent()) return;
+      const { total, deleted } = result;
+      message = !total.tasks && !total.details ? '삭제할 완료 일정이나 지난 시간표 세부사항이 없습니다.' : `완료한 일정 ${deleted.tasks}건과 지난 시간표 세부사항 ${deleted.details}건을 삭제했습니다.`;
+      if (deleted.tasks < total.tasks || deleted.details < total.details) message += ' 이미 삭제되었거나 상태·내용이 바뀐 항목은 제외했습니다.';
+    } catch (error) {
+      if (!isCurrent()) return;
+      failed = true;
+      message = `전체 삭제를 마치지 못했습니다. ${removed.size || removedDetails.length ? `삭제 확인: 완료 일정 ${removed.size}건, 시간표 세부사항 ${removedDetails.length}건. ` : ''}${errorText(error)}`;
+    }
+    // Keep acknowledged deletions off screen even if the following refresh fails.
+    if (removedDetails.length) {
+      timetableList.forgetDetails(removedDetails);
+      timetable.forgetDetails(removedDetails);
+    }
+    if (removed.size) { state.tasks = state.tasks.filter(task => !removed.has(task.id)); renderAll(); }
+    const [tasksReady, detailsReady] = await Promise.all([loadData(), timetableList.refresh()]);
+    const refreshed = tasksReady && detailsReady;
+    if (isCurrent()) timetable.render();
+    if (isCurrent()) showNotice(message + (refreshed ? '' : ' 최신 목록을 확인하려면 새로고침하세요.'), failed || !refreshed);
+  } finally {
+    if (isCurrent()) {
+      state.completedDelete = null;
+      const current = $('taskList').querySelector('[data-clear-completed]');
+      if (current) current.disabled = false;
+    }
+  }
+}
 $('taskList').addEventListener('click', async e => {
   const button = e.target.closest('[data-delete]'); if (!button) return;
   const task = state.tasks.find(t => t.id === button.dataset.delete);

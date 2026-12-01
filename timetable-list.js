@@ -60,7 +60,8 @@ export function createTimetableList({db,getUser,onRender,onEdit=()=>{},onCopy=as
       if(token!==sequence || getUser()?.id!==userId)return;
       schedules=result?normalizeTimetables(result.template).schedules:[];options();
       await loadDetails();
-    }catch(cause){if(token===sequence){loading=false;error=`시간표 목록을 불러오지 못했습니다: ${cause.message}`;onRender();}}
+      return owner===userId && getUser()?.id===userId && !error;
+    }catch(cause){if(token===sequence){loading=false;error=`시간표 목록을 불러오지 못했습니다: ${cause.message}`;onRender();}return false;}
   }
   function currentItems(keyword='',sort='due') {
     const chosen=$('sourceFilter').value==='all'?schedules:schedules.filter(s=>s.id===$('sourceFilter').value);
@@ -117,5 +118,12 @@ export function createTimetableList({db,getUser,onRender,onEdit=()=>{},onCopy=as
   };
   $('sourceFilter').onchange=loadDetails;
   $('listSourceRetry').onclick=refresh;
-  return {refresh,reset,render,renderAll(html,count){if($('sourceFilter').value==='all')render({html,count});},async setSource(id){const value=id==='all'||schedules.some(s=>s.id===id)?id:'tasks';if($('sourceFilter').value===value)return;$('sourceFilter').value=value;await loadDetails();}};
+  function forgetDetails(rows) {
+    if (owner!==getUser()?.id) return;
+    const removed=new Set(rows.map(r=>r.row_id+':'+r.entry_date));
+    sequence++; loading=false;
+    records=records.filter(r=>!removed.has(r.row_id+':'+r.entry_date));
+    onRender();
+  }
+  return {refresh,reset,render,forgetDetails,renderAll(html,count){if($('sourceFilter').value==='all')render({html,count});},async setSource(id){const value=id==='all'||schedules.some(s=>s.id===id)?id:'tasks';if($('sourceFilter').value===value)return;$('sourceFilter').value=value;await loadDetails();}};
 }

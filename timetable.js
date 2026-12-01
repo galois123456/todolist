@@ -175,5 +175,16 @@ export function createTimetable({db,getUser,getWeekStart,onChange=()=>{}}) {
   function move(amount){anchor.setDate(anchor.getDate()+amount);details.clear();render();loadWeek();}
   $('timetablePrev').onclick=()=>move(-7);$('timetableNext').onclick=()=>move(7);$('timetableToday').onclick=()=>{anchor=new Date();details.clear();render();loadWeek();};
   $('timetableRetry').onclick=()=>loaded?loadWeek():open();
-  return {open,reset,editDetail,canLeave:()=>!saving && (!editing || confirm('저장하지 않은 시간표 설정이 있습니다. 화면을 이동할까요?')),render:()=>{render();if(loaded)loadWeek();}};
+  function forgetDetails(rows) {
+    if (!owner || owner!==getUser()?.id) return;
+    loadSequence++; weekLoading=false;
+    for (const r of rows) {
+      details.delete(detailKey(r.row_id,r.entry_date));
+      if (cellTarget && !cellTarget.editing && cellTarget.rowId===r.row_id && cellTarget.date===r.entry_date) {
+        cellTarget=null; $('timetableCellDialog').close();
+      }
+    }
+    render();
+  }
+  return {open,reset,editDetail,forgetDetails,canLeave:()=>!saving && (!editing || confirm('저장하지 않은 시간표 설정이 있습니다. 화면을 이동할까요?')),render:()=>{render();if(loaded)loadWeek();}};
 }
