@@ -23,7 +23,7 @@ export function timetableDetailText(item) {
   return `<${item.cell.subject || item.row.label || '시간표 세부사항'}>\n\n장소 : ${item.cell.room || ''}\n\n날짜 : ${shareDate(item.entry_date)}${item.row.label?' '+item.row.label:''}\n\n내용 : ${item.body || ''}`;
 }
 
-export function createTimetableList({db,getUser,onRender,onEdit=()=>{},onCopy=async()=>{},onChanged=()=>{},getWeekStart=()=> 'monday'}) {
+export function createTimetableList({db,getUser,onRender,onEdit=()=>{},onCopy=async()=>{},onChanged=()=>{},getWeekStart=()=> 'monday',isClearing=()=>false}) {
   const $=id=>document.getElementById(id);
   const escape=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const checked=result=>{if(result.error)throw result.error;return result.data;};
@@ -92,7 +92,8 @@ export function createTimetableList({db,getUser,onRender,onEdit=()=>{},onCopy=as
       const target=`data-list-row="${escape(item.row_id)}" data-list-date="${escape(item.entry_date)}" ${saving?'disabled':''}`;
       return `<article class="timetable-list-item" style="--detail-color:${color}"><div class="timetable-list-heading"><button type="button" class="timetable-list-title" data-list-action="edit" ${target}>${escape(item.title)}</button><div class="timetable-list-actions"><button type="button" class="text-button" data-list-action="copy" ${target}>복사</button><button type="button" class="text-button detail-delete" data-list-action="delete" ${target}>삭제</button></div></div><div class="task-meta">${combined?escape(item.scheduleName)+' · ':''}${escape(shareDate(item.entry_date))} ${escape([item.row.start,item.row.end].filter(Boolean).join(' ~ '))}</div><p>${escape(item.body)}</p></article>`;
     }).join(''):'<p class="muted">이 시간표에 해당하는 세부사항이 없습니다.</p>';
-    $('taskList').innerHTML=combined?`<h3 class="list-group-title">일정</h3>${combined.html}<h3 class="list-group-title">시간표 세부사항</h3>${detailsHtml}`:detailsHtml;
+    const detailsHeading=`<div class="list-group-title completed-heading"><h3>시간표 세부사항</h3><button type="button" class="clear-completed" data-clear-scope="details" aria-label="모든 시간표의 지난 세부사항 전체 삭제" title="모든 시간표에서 어제까지의 세부사항만 전체 삭제" ${isClearing()?'disabled':''}>전체 삭제</button></div>`;
+    $('taskList').innerHTML=(combined?`<h3 class="list-group-title">일정</h3>${combined.html}`:'')+detailsHeading+detailsHtml;
     return true;
   }
   $('taskList').onclick=async event=>{

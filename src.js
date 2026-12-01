@@ -2,7 +2,7 @@ import { createSaveStatus } from './save-status.js';
 import { installStickyHeader } from './sticky-header.js';
 import { createPreferences } from './preferences.js';
 import { dueInPeriod, compareTasks } from './task-filters.js';
-import { clearCompletedTasks } from './completed-tasks.js';
+import { clearCompletedTasks, clearPastTimetableDetails } from './completed-tasks.js';
 import { createTaskAttachments } from './task-attachments.js';
 import { validateAttachments } from './task-attachments-model.js';
 import { createTimetableList } from './timetable-list.js';
@@ -32,12 +32,12 @@ const holidayYears = new Map();
 let weekStart = localStorage.getItem('school-todo-week-start') === 'sunday' ? 'sunday' : 'monday';
 let timetableWeekStart = localStorage.getItem('school-todo-timetable-week-start') || weekStart;
 if (!['sunday','monday','weekdays'].includes(timetableWeekStart)) timetableWeekStart = weekStart;
-const state = { user: null, tasks: [], categories: [], view: 'list', month: new Date(new Date().getFullYear(), new Date().getMonth(), 1), selected: localDate(new Date()), editId: null, authMode: 'login', loading: false, completedDelete: null };
+const state = { user: null, tasks: [], categories: [], view: 'list', month: new Date(new Date().getFullYear(), new Date().getMonth(), 1), selected: localDate(new Date()), editId: null, authMode: 'login', loading: false, listCleanup: null };
 const attachments=createTaskAttachments({db,getUser:()=>state.user});
 const priorityName = { high: '높음', medium: '보통', low: '낮음' };
 const $views = { list: $('listView'), calendar: $('calendarView'), input: $('inputView'), settings: $('settingsView'), notes: $('notesView'), timetable: $('timetableView') };
 const notes = createNotes({ db, getUser: () => state.user });
-const timetableList=createTimetableList({db,getUser:()=>state.user,getWeekStart:()=>weekStart,onRender:renderTasks,onEdit:item=>timetable.editDetail(item),onCopy:copyText,onChanged:()=>timetable.render()});
+const timetableList=createTimetableList({db,getUser:()=>state.user,getWeekStart:()=>weekStart,isClearing:()=>!!state.listCleanup,onRender:renderTasks,onEdit:item=>timetable.editDetail(item),onCopy:copyText,onChanged:()=>timetable.render()});
 const timetable = createTimetable({ db, getUser: () => state.user, getWeekStart: () => timetableWeekStart, onChange:()=>{timetableList.refresh();} });
 
 
@@ -101,7 +101,7 @@ $('timetableWeekSelect').onchange = event => {
   preferences.patch({timetableWeekStart:value});
 };
 
-function showAuth() { state.completedDelete = null; saveStatus.reset(); preferences.reset(); attachments.reset(); timetableList.reset(); notes.reset(); timetable.reset(); $('auth').hidden = false; $('app').hidden = true; $('authMessage').textContent = ''; }
+function showAuth() { state.listCleanup = null; saveStatus.reset(); preferences.reset(); attachments.reset(); timetableList.reset(); notes.reset(); timetable.reset(); $('auth').hidden = false; $('app').hidden = true; $('authMessage').textContent = ''; }
 function showApp() { $('auth').hidden = true; $('app').hidden = false; $('accountEmail').textContent = state.user?.email || ''; }
 function setAuthMode(mode) {
   state.authMode = mode;
@@ -143,7 +143,7 @@ $('signOut').onclick = async () => {
 
 async function enter(user) {
   if (state.user?.id === user.id && !$('app').hidden) return;
-  if (state.user?.id !== user.id) state.completedDelete = null;
+  if (state.user?.id !== user.id) state.listCleanup = null;
   state.user = user; showApp(); switchView('list');
   const controls=['search','sort','statusFilter','categoryFilter','sourceFilter','themeButton','themeSelect','weekStartSelect','timetableWeekSelect'];
   controls.forEach(id=>$(id).disabled=true);
@@ -254,8 +254,7 @@ function renderTasks() {
   $('shownCount').textContent = `${items.length}건`;
   const taskCard = t => `<article class="task-card ${t.completed ? 'done' : ''} ${isOverdue(t) ? 'overdue' : ''} priority-${t.priority}"><div class="task-body"><button type="button" class="task-name" data-edit="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button><div class="task-meta"><span class="category-name" style="${categoryStyle(t.category_id)}">${escapeHtml(categoryName(t.category_id))}</span><span>중요도 ${priorityName[t.priority]}</span><span>시작 ${escapeHtml(taskDateLabel(t, 'start'))}</span><span>마감 ${escapeHtml(taskDateLabel(t, 'due'))}</span>${t.yearly_repeat ? '<span>매년 반복</span>' : ''}${isOverdue(t) ? '<span>기한 초과</span>' : ''}</div></div><div class="task-actions"><button type="button" class="complete-btn" data-toggle="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)} ${t.completed ? '되돌리기' : '완료'}">${t.completed ? '되돌리기' : '완료'}</button>${t.completed ? `<button type="button" class="delete-completed" data-delete="${escapeHtml(t.id)}">삭제</button>` : ''}</div></article>`;
   const active = items.filter(t => !t.completed), done = items.filter(t => t.completed);
-  // Keep the cleanup available even if only past timetable details remain.
-  const completedSection = `<div class="completed-section"><div class="completed-heading"><h3>완료한 일정</h3><button type="button" class="clear-completed" data-clear-completed aria-label="완료한 일정과 지난 시간표 세부사항 전체 삭제" title="완료한 일정과 지난 시간표 세부사항을 정리합니다" ${state.completedDelete ? 'disabled' : ''}>전체 삭제</button></div>${done.map(taskCard).join('')}</div>`;
+  const completedSection = `<div class="completed-section"><div class="completed-heading"><h3>완료한 일정</h3><button type="button" class="clear-completed" data-clear-scope="tasks" aria-label="완료한 일정 전체 삭제" title="완료한 일정만 전체 삭제" ${state.listCleanup ? 'disabled' : ''}>전체 삭제</button></div>${done.map(taskCard).join('')}</div>`;
   $('taskList').innerHTML = (active.length ? active.map(taskCard).join('') : '<div class="empty">진행 중인 일정이 없습니다.</div>') + completedSection;
   timetableList.renderAll($('taskList').innerHTML,items.length);
 }
@@ -525,53 +524,58 @@ $('jsonInput').onchange = e => handleFile(e.target, async text => {
 
 // 완료 일정 삭제
 $('taskList').addEventListener('click', event => {
-  const button = event.target.closest('[data-clear-completed]');
-  if (button) void deleteAllCompleted(button);
+  const button = event.target.closest('[data-clear-scope]');
+  if (button && !button.disabled) void deleteListGroup(button.dataset.clearScope);
 });
-async function deleteAllCompleted(button) {
+async function deleteListGroup(scope) {
   const owner = state.user?.id;
-  if (!owner || state.loading || state.completedDelete) return;
-  const token = state.completedDelete = {};
-  const isCurrent = () => state.completedDelete === token && state.user?.id === owner;
-  const getVisibleIds = () => new Set(Array.from($('taskList').querySelectorAll('.completed-section [data-delete]'), el => el.dataset.delete));
-  button.disabled = true;
-  const removed = new Set();
-  const removedDetails = [];
+  if (!owner || state.loading || state.listCleanup || !['tasks','details'].includes(scope)) return;
+  const tasksOnly = scope === 'tasks', label = tasksOnly ? '완료한 일정' : '지난 시간표 세부사항';
+  const source = $('sourceFilter').value, token = state.listCleanup = {};
+  const isCurrent = () => state.listCleanup === token && state.user?.id === owner;
+  const setDisabled = value => $('taskList').querySelectorAll('[data-clear-scope]').forEach(el => { el.disabled = value; });
+  const ask = text => isCurrent() && !$('listView').hidden && $('sourceFilter').value === source &&
+    !!$('taskList').querySelector(`[data-clear-scope="${scope}"]`) && window.confirm(text);
+  const removed = [];
+  const onDeleted = rows => {
+    removed.push(...rows);
+    if (tasksOnly && rows.some(r => r.id === state.editId)) prepareTask();
+  };
+  setDisabled(true);
   let message, failed = false;
   try {
     try {
-      const ask = text => !$('listView').hidden && !!$('taskList').querySelector('[data-clear-completed]') && window.confirm(text);
-      const result = await clearCompletedTasks({ db, owner, today: localDate(new Date()), getVisibleIds, isCurrent, ask, onDeleted: (kind, rows) => {
-        if (kind === 'details') removedDetails.push(...rows);
-        else {
-          for (const row of rows) removed.add(row.id);
-          if (removed.has(state.editId)) prepareTask();
-        }
-      } });
+      const options = {db, owner, ask, isCurrent, onDeleted};
+      const result = tasksOnly
+        ? await clearCompletedTasks({...options, getVisibleIds:() => new Set(Array.from($('taskList').querySelectorAll('.completed-section [data-delete]'), el => el.dataset.delete))})
+        : await clearPastTimetableDetails({...options, today:localDate(new Date())});
       if (!result || !isCurrent()) return;
       const { total, deleted } = result;
-      message = !total.tasks && !total.details ? '삭제할 완료 일정이나 지난 시간표 세부사항이 없습니다.' : `완료한 일정 ${deleted.tasks}건과 지난 시간표 세부사항 ${deleted.details}건을 삭제했습니다.`;
-      if (deleted.tasks < total.tasks || deleted.details < total.details) message += ' 이미 삭제되었거나 상태·내용이 바뀐 항목은 제외했습니다.';
+      message = total ? `${label} ${deleted}건을 삭제했습니다.` : (tasksOnly ? '완료한 일정이 없습니다.' : '어제까지의 시간표 세부사항이 없습니다.');
+      if (deleted < total) message += ' 이미 삭제되었거나 변경된 항목은 제외했습니다.';
     } catch (error) {
       if (!isCurrent()) return;
       failed = true;
-      message = `전체 삭제를 마치지 못했습니다. ${removed.size || removedDetails.length ? `삭제 확인: 완료 일정 ${removed.size}건, 시간표 세부사항 ${removedDetails.length}건. ` : ''}${errorText(error)}`;
+      message = `${label} 전체 삭제를 마치지 못했습니다. ${removed.length ? `삭제 확인: ${removed.length}건. ` : ''}${errorText(error)}`;
     }
     // Keep acknowledged deletions off screen even if the following refresh fails.
-    if (removedDetails.length) {
-      timetableList.forgetDetails(removedDetails);
-      timetable.forgetDetails(removedDetails);
+    let refreshed;
+    if (tasksOnly) {
+      if (removed.length) {
+        const ids = new Set(removed.map(r => r.id));
+        state.tasks = state.tasks.filter(task => !ids.has(task.id)); renderAll();
+      }
+      refreshed = await loadData();
+    } else {
+      if (removed.length) { timetableList.forgetDetails(removed); timetable.forgetDetails(removed); }
+      refreshed = await timetableList.refresh();
+      if (isCurrent()) timetable.render();
     }
-    if (removed.size) { state.tasks = state.tasks.filter(task => !removed.has(task.id)); renderAll(); }
-    const [tasksReady, detailsReady] = await Promise.all([loadData(), timetableList.refresh()]);
-    const refreshed = tasksReady && detailsReady;
-    if (isCurrent()) timetable.render();
     if (isCurrent()) showNotice(message + (refreshed ? '' : ' 최신 목록을 확인하려면 새로고침하세요.'), failed || !refreshed);
   } finally {
     if (isCurrent()) {
-      state.completedDelete = null;
-      const current = $('taskList').querySelector('[data-clear-completed]');
-      if (current) current.disabled = false;
+      state.listCleanup = null;
+      setDisabled(false);
     }
   }
 }

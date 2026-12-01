@@ -120,7 +120,7 @@ body,#app{width:100%;max-width:100%}
 .list-group-title{font-size:1rem;margin:14px 0 5px}.list-group-title:first-child{margin-top:0}
 
 .completed-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.completed-heading h3{margin:0}
+.completed-heading h3{font-size:1rem;margin:0}
 .clear-completed{flex:none;min-height:36px;padding:5px 12px;border:0;border-radius:9px;background:#fee2e2;color:#991b1b;font-size:.875rem;font-weight:750;white-space:nowrap}
 .clear-completed:hover:not(:disabled){background:#fecaca}
 .clear-completed:disabled{opacity:.55;cursor:wait}
