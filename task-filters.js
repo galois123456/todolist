@@ -1,4 +1,5 @@
 import { taskOnDay } from './calendar-dates.js';
+import { monthlyOccurrence } from './monthly-repeat.js';
 const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export function dueInPeriod(task,period,today,weekStart='monday'){
  if(task.completed)return false;
@@ -8,7 +9,8 @@ export function dueInPeriod(task,period,today,weekStart='monday'){
  else if(['threeDays','fiveDays','sevenDays'].includes(period))end.setDate(end.getDate()+({threeDays:2,fiveDays:4,sevenDays:6}[period]));
  else if(period!=='today')return false;
  const dueOnly={...task,start_date:null,lunar_start:null};
- for(const day=new Date(start);day<=end;day.setDate(day.getDate()+1))if(taskOnDay(dueOnly,key(day)))return true;
+ for(const day=new Date(start);day<=end;day.setDate(day.getDate()+1))
+   if(task.monthly_repeat ? monthlyOccurrence(task,key(day),true) : taskOnDay(dueOnly,key(day)))return true;
  return false;
 }
 export function compareCategories(a,b,categories){

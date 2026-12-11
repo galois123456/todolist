@@ -1,4 +1,5 @@
 import { taskDates, resolveDate } from './calendar-dates.js';
+import { monthlyOccurrence } from './monthly-repeat.js';
 const time = value => value ? String(value).slice(0,5) : '';
 export function validateTimes(task, times, dates = taskDates(task)) {
   for (const [key, date] of [['start_time', dates.start], ['due_time', dates.due]]) {
@@ -9,7 +10,9 @@ export function validateTimes(task, times, dates = taskDates(task)) {
 }
 export function dateTimeLabel(task, selected, formatDate = date => date) {
   let dates = { start: task.start_date, due: task.due_date };
-  if (task.yearly_repeat && selected) {
+  if (task.monthly_repeat && selected) {
+    dates = monthlyOccurrence(task,selected) || dates;
+  } else if (task.yearly_repeat && selected) {
     const raw = taskDates(task), base = Number((raw.start || raw.due).slice(0,4)), target = Number(selected.slice(0,4));
     const span = raw.start && raw.due ? Number(raw.due.slice(0,4))-Number(raw.start.slice(0,4)) : 0;
     for (let year = target+1; year >= Math.max(base,target-span-1); year--) {
