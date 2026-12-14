@@ -15,6 +15,7 @@ import { createNotes } from './notes.js';
 import { createClient } from '@supabase/supabase-js';
 import { categoryColors, categoryColor } from './category-colors.js';
 import { taskOnDay, taskDates, validateTaskDates, resolveDate } from './calendar-dates.js';
+import { nextMonthlyDates, endpointLeap } from './monthly-repeat.js';
 
 const $ = id => document.getElementById(id);
 installStickyHeader(document.querySelector('.topbar'));
@@ -205,11 +206,12 @@ function syncViews() {
 }
 desktopLayout.addEventListener('change', () => { syncViews(); if (!['notes','settings','timetable'].includes(state.view)) renderCalendar(); });
 syncViews();
-function switchView(view) {
+function switchView(view, goToday=false) {
   colorPickers.closeAll();
   if (state.view === 'timetable' && view !== 'timetable' && !timetable.canLeave()) return;
   if (view === 'input' && state.view !== 'input') prepareTask();
   if (state.view === 'notes' && view !== 'notes') notes.flush();
+  if (goToday) selectToday();
   state.view = view;
   syncViews();
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === view));
@@ -220,7 +222,14 @@ function switchView(view) {
   if (view === 'timetable') timetable.open();
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => switchView(button.dataset.view));
+function selectToday() {
+  const now = new Date();
+  state.month = new Date(now.getFullYear(),now.getMonth(),1);
+  state.selected = localDate(now);
+  lastCalendarTap = null;
+  $('todayLabel').textContent = new Intl.DateTimeFormat('ko-KR', { year:'numeric', month:'long', day:'numeric', weekday:'long' }).format(now);
+}
+document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => switchView(button.dataset.view,button.id==='appHome'));
 
 function categoryName(id) { return state.categories.find(c => c.id === id)?.name || '미분류'; }
 function categoryStyle(id) {
@@ -256,7 +265,7 @@ function renderTasks() {
     return status === 'all' || (status === 'active' && !t.completed) || (status === 'done' && t.completed) || (['today','week','month','threeDays','fiveDays','sevenDays'].includes(status) && dueInPeriod(t,status,today,weekStart)) || (status === 'overdue' && isOverdue(t));
   }).sort((a,b)=>compareTasks(a,b,$('sort').value,state.categories));
   $('shownCount').textContent = `${items.length}건`;
-  const taskCard = t => `<article class="task-card ${t.completed ? 'done' : ''} ${isOverdue(t) ? 'overdue' : ''} priority-${t.priority}"><div class="task-body"><button type="button" class="task-name" data-edit="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button><div class="task-meta"><span class="category-name" style="${categoryStyle(t.category_id)}">${escapeHtml(categoryName(t.category_id))}</span><span>중요도 ${priorityName[t.priority]}</span><span>시작 ${escapeHtml(taskDateLabel(t, 'start'))}</span><span>마감 ${escapeHtml(taskDateLabel(t, 'due'))}</span>${t.monthly_repeat ? '<span>매달 반복</span>' : t.yearly_repeat ? '<span>매년 반복</span>' : ''}${isOverdue(t) ? '<span>기한 초과</span>' : ''}</div></div><div class="task-actions"><button type="button" class="complete-btn" data-toggle="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)} ${t.completed ? '되돌리기' : '완료'}">${t.completed ? '되돌리기' : '완료'}</button>${t.completed ? `<button type="button" class="delete-completed" data-delete="${escapeHtml(t.id)}">삭제</button>` : ''}</div></article>`;
+  const taskCard = t => `<article class="task-card ${t.completed ? 'done' : ''} ${isOverdue(t) ? 'overdue' : ''} priority-${t.priority}"><div class="task-body"><button type="button" class="task-name" data-edit="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button><div class="task-meta"><span class="category-name" style="${categoryStyle(t.category_id)}">${escapeHtml(categoryName(t.category_id))}</span><span>중요도 ${priorityName[t.priority]}</span><span>시작 ${escapeHtml(taskDateLabel(t, 'start'))}</span><span>마감 ${escapeHtml(taskDateLabel(t, 'due'))}</span>${t.monthly_repeat ? '<span>매달 반복</span>' : t.yearly_repeat ? '<span>매년 반복</span>' : ''}${isOverdue(t) ? '<span>기한 초과</span>' : ''}</div></div><div class="task-actions">${t.monthly_repeat && !t.completed ? `<button type="button" class="delete-completed delete-series" data-delete="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)} 반복 일정 전체 삭제">삭제</button>` : ''}<button type="button" class="complete-btn" data-toggle="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)} ${t.completed ? '되돌리기' : '완료'}">${t.completed ? '되돌리기' : '완료'}</button>${t.completed ? `<button type="button" class="delete-completed" data-delete="${escapeHtml(t.id)}">삭제</button>` : ''}</div></article>`;
   const active = items.filter(t => !t.completed), done = items.filter(t => t.completed);
   const completedSection = `<div class="completed-section"><div class="completed-heading"><h3>완료한 일정</h3><button type="button" class="clear-completed" data-clear-scope="tasks" aria-label="완료한 일정 전체 삭제" title="완료한 일정만 전체 삭제" ${state.listCleanup ? 'disabled' : ''}>전체 삭제</button></div>${done.map(taskCard).join('')}</div>`;
   $('taskList').innerHTML = (active.length ? active.map(taskCard).join('') : '<div class="empty">진행 중인 일정이 없습니다.</div>') + completedSection;
@@ -267,10 +276,77 @@ $('sourceFilter').addEventListener('change',()=>{renderCalendar();preferences.pa
 $('taskList').addEventListener('click', e => { const button = e.target.closest('[data-edit]'); if (button) openTask(button.dataset.edit); });
 $('taskList').addEventListener('click', async e => { const button = e.target.closest('[data-toggle]'); if (button) await toggleTask(button.dataset.toggle, button); });
 async function toggleTask(id, button) {
-  const task = state.tasks.find(t => t.id === id); if (!task) return;
+  const task = state.tasks.find(t => t.id === id); if (!task || state.loading || button.disabled) return;
+  if (task.monthly_repeat && !task.completed) {
+    if (state.editId===id) {
+      const original=taskDates(task);
+      if ($('taskStart').value!==(original.start||'') || $('taskDue').value!==(original.due||'') ||
+          !$('taskMonthly').checked || $('taskLunar').checked!==!!task.is_lunar ||
+          (task.is_lunar && $('taskLeap').checked!==task.lunar_leap)) {
+        showNotice('수정 중인 날짜가 있습니다. 일정 수정 화면에서 저장하거나 완료하세요.',true);
+        return;
+      }
+    }
+    button.disabled=true;
+    busy(true);
+    try { await advanceMonthly(task); }
+    catch(error) { button.disabled=false; showNotice(errorText(error),true); }
+    finally { busy(false); }
+    return;
+  }
   const completed = !task.completed; button.disabled = true;
   try { checked(await db.from('todo_tasks').update({ completed, updated_at: new Date().toISOString() }).eq('id', id).eq('user_id', state.user.id).select('id').single()); task.completed = completed; renderAll(); }
   catch (error) { button.disabled = false; showNotice(errorText(error), true); }
+}
+
+// Move one existing row. Never insert a copy or temporarily mark the row
+// completed: neither attachments nor a completed-history entry are duplicated.
+async function advanceMonthly(task, edits=null) {
+  const owner=state.user.id;
+  const schedule=edits || task;
+  const today=localDate(new Date());
+  const selected=edits && state.editOccurrence;
+  let dates=nextMonthlyDates(schedule,today);
+  if(selected && selected>=(dates.start_date||dates.due_date) && taskOnDay(schedule,selected)) {
+    const later=nextMonthlyDates(schedule,selected);
+    if(!confirm(selected+'까지의 반복 회차가 모두 사라집니다. 다음 일정을 '+(later.start_date||later.due_date)+'로 넘길까요?')) return;
+    dates=later;
+  }
+  const values={...edits,...dates,updated_at:new Date().toISOString()};
+  const result=checked(await db.from('todo_tasks').update(values)
+    .eq('id',task.id).eq('user_id',owner).eq('completed',false)
+    .eq('updated_at',edits ? state.editUpdatedAt : task.updated_at)
+    .select('id,updated_at').maybeSingle());
+  if(state.user?.id!==owner) return;
+  if(!result) throw new Error('다른 곳에서 일정이 변경되었거나 삭제됐습니다. 새로고침 후 확인하세요.');
+  const current=state.tasks.find(t=>t.id===task.id);
+  if(current) {
+    const {attachments:unused,...fields}=values;
+    Object.assign(current,fields,{updated_at:result.updated_at});
+  }
+  if(state.editId===task.id) {
+    if(edits) prepareTask();
+    else {
+      // A list click must not submit or discard an open editor's draft.
+      const next=taskDates({...task,...dates});
+      $('taskStart').value=next.start||'';
+      $('taskDue').value=next.due||'';
+      $('taskLeap').checked=dates.lunar_leap;
+      state.editUpdatedAt=result.updated_at;
+      state.editOccurrence=null;
+      syncDateLimits();
+    }
+  }
+  renderAll();
+  if(edits) switchView('list');
+  const label=[dates.start_date,dates.due_date].filter(Boolean).join(' ~ ');
+  showNotice('이번 회차를 완료했습니다. 다음 일정: '+label);
+}
+
+function deleteQuestion(task) {
+  return task.monthly_repeat
+    ? '“'+task.title+'”의 모든 반복 일정과 첨부 자료를 삭제할까요? 다음 달에도 표시되지 않습니다.'
+    : '“'+task.title+'” 일정을 삭제할까요?';
 }
 
 function renderCalendar() {
@@ -321,15 +397,21 @@ $('agendaList').onclick = async e => {
     await copySchedule(task, state.selected);
     return;
   }
-  const target = e.target.closest('[data-edit]'); if (target) openTask(target.dataset.edit);
+  const target = e.target.closest('[data-edit]');
+  if (target) {
+    openTask(target.dataset.edit);
+    state.editOccurrence=state.selected;
+  }
 };
 $('prevMonth').onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() - 1, 1); renderCalendar(); };
 $('nextMonth').onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1); renderCalendar(); };
-$('currentMonth').onclick = () => { state.month = new Date(new Date().getFullYear(), new Date().getMonth(), 1); state.selected = localDate(new Date()); renderCalendar(); };
+$('currentMonth').onclick = () => { selectToday(); renderCalendar(); };
 $('addOnDate').onclick = () => openTask(null, state.selected);
 
 function prepareTask(id = null, dueDate = '') {
   const t = state.tasks.find(item => item.id === id); state.editId = t?.id || null; attachments.load(state.editId);
+  state.editUpdatedAt=t?.updated_at;
+  state.editOccurrence=null;
   $('taskForm').reset(); $('dialogTitle').textContent = t ? '일정 수정' : '새 일정 입력'; $('deleteTask').hidden = !t; $('completeTask').hidden = !t; $('completeTask').textContent = t?.completed ? '되돌리기' : '완료'; $('taskError').textContent = '';
   $('taskStartTime').value = t?.start_time?.slice(0,5) || ''; $('taskDueTime').value = t?.due_time?.slice(0,5) || '';
   $('taskTitle').value = t?.title || ''; $('taskNote').value = t?.note || ''; $('taskCategory').value = t?.category_id || state.categories[0]?.id || '';
@@ -351,7 +433,8 @@ function readTaskForm() {
   const lunar=$('taskLunar').checked;
   const options={is_lunar:lunar,yearly_repeat:$('taskYearly').checked,monthly_repeat:$('taskMonthly').checked,lunar_leap:lunar && $('taskLeap').checked,lunar_start:lunar?$('taskStart').value || null:null,lunar_due:lunar?$('taskDue').value || null:null,start_date:lunar?null:$('taskStart').value || null,due_date:lunar?null:$('taskDue').value || null};
   const times={start_time:$('taskStartTime').value || null,due_time:$('taskDueTime').value || null};
-  const dates=validateTaskDates(options);validateTimes(options,times,dates);
+  const saved=options.is_lunar && options.monthly_repeat && options.lunar_leap ? state.tasks.find(t=>t.id===state.editId) : null;
+  const dates=validateTaskDates(options,saved);validateTimes(options,times,dates);
   return {title:$('taskTitle').value.trim(),note:$('taskNote').value.trim(),category_id:$('taskCategory').value,priority:$('taskPriority').value,...options,...times,start_date:dates.start,due_date:dates.due};
 }
 $('shareTask').onclick=async()=>{
@@ -367,6 +450,13 @@ async function submitTask(event, toggling=false) {
   if(toggling){
     const task=state.tasks.find(t=>t.id===state.editId);
     if(!task)return;
+    if(values.monthly_repeat && !task.completed){
+      busy(true);
+      try { await advanceMonthly(task,values); }
+      catch(error) { $('taskError').textContent=errorText(error); }
+      finally { busy(false); }
+      return;
+    }
     values.completed=!task.completed;
   }
   busy(true);
@@ -383,10 +473,21 @@ $('completeTask').onclick = event => {
 };
 $('deleteTask').onclick = async () => {
   if(state.loading)return;
-  const t = state.tasks.find(item => item.id === state.editId); if (!t || !confirm(`“${t.title}” 일정을 삭제할까요?`)) return;
-  busy(true); try { checked(await db.from('todo_tasks').delete().eq('id', t.id).eq('user_id', state.user.id).select('id').single()); await loadData(); prepareTask(); switchView('list'); showNotice('일정을 삭제했습니다.'); }
+  const t = state.tasks.find(item => item.id === state.editId); if (!t || !confirm(deleteQuestion(t))) return;
+  busy(true); try { await deleteSingleTask(t,true); }
   catch (error) { $('taskError').textContent = errorText(error); } finally { busy(false); }
 };
+
+async function deleteSingleTask(task,fromEditor) {
+  const owner=state.user.id;
+  checked(await db.from('todo_tasks').delete().eq('id',task.id).eq('user_id',owner).select('id').single());
+  if(state.user?.id!==owner) return;
+  state.tasks=state.tasks.filter(t=>t.id!==task.id);
+  if(state.editId===task.id) prepareTask();
+  renderAll();
+  if(fromEditor) switchView('list');
+  showNotice(task.monthly_repeat ? '모든 반복 일정을 삭제했습니다.' : '일정을 삭제했습니다.');
+}
 
 function renderCategories() {
   $('categoryList').innerHTML = state.categories.map(c => `<div class="category-row"><strong class="category-name" style="${categoryStyle(c.id)}">${escapeHtml(c.name)}</strong><details class="color-picker paper-picker"><summary class="category-name" style="${categoryStyle(c.id)}" aria-label="${escapeHtml(c.name)} 분야 색상 선택">${categoryColor(c, state.categories)[1]} ▾</summary><div class="color-palette paper-palette">${categoryColors.map(([key, name, light, dark]) => `<button type="button" class="color-choice category-name paper-swatch" style="--paper:${appColors.find(([value])=>value===key)[2]};--category-light:${appColors.find(([value])=>value===key)[3]};--category-dark:${appColors.find(([value])=>value===key)[3]}" data-color-choice="${key}" data-category="${escapeHtml(c.id)}" aria-pressed="${categoryColor(c, state.categories)[0] === key}">${name}</button>`).join('')}</div></details><div><button type="button" data-rename="${escapeHtml(c.id)}">이름 변경</button><button type="button" data-remove="${escapeHtml(c.id)}">삭제</button></div></div>`).join('');
@@ -586,10 +687,12 @@ async function deleteListGroup(scope) {
 $('taskList').addEventListener('click', async e => {
   const button = e.target.closest('[data-delete]'); if (!button) return;
   const task = state.tasks.find(t => t.id === button.dataset.delete);
-  if (!task || !confirm(`“${task.title}” 일정을 삭제할까요?`)) return;
+  if (state.loading || !task || !confirm(deleteQuestion(task))) return;
   button.disabled = true;
-  try { checked(await db.from('todo_tasks').delete().eq('id', task.id).eq('user_id', state.user.id).select('id').single()); await loadData(); showNotice('일정을 삭제했습니다.'); }
+  busy(true);
+  try { await deleteSingleTask(task,false); }
   catch (error) { button.disabled = false; showNotice(errorText(error), true); }
+  finally { busy(false); }
 });
 // 날짜 입력 제한: 미정은 허용
 function syncDateLimits() {
@@ -597,7 +700,7 @@ function syncDateLimits() {
  for (const id of ['taskStart','taskDue']) { const input=$(id); input.type=lunar?'text':'date'; input.placeholder=lunar?'YYYY-MM-DD (음력)':''; input.inputMode=lunar?'numeric':'text'; input.pattern=lunar?'[0-9]{4}-[0-9]{2}-[0-9]{2}':''; }
  $('leapWrap').hidden=!lunar;
  $('taskDue').min=lunar?'':$('taskStart').value||''; $('taskStart').max=lunar?'':$('taskDue').value||'';
- $('dateHelp').textContent=(lunar?'입력한 숫자를 음력 날짜로 해석합니다. 예: 2026-01-01. 양력으로 환산해 표시합니다(2050년까지 지원). ':'날짜 미정은 비워 두세요. ') + ($('taskMonthly').checked?'입력한 날에 매달 반복합니다. 시작일·마감일 중 해당 월에 없는 날짜가 있으면 그 회차는 건너뜁니다.':$('taskYearly').checked?'매년 반복은 첫 입력 연도부터 표시하며, 없는 날짜(윤달·2월 29일)는 그해에 건너뜁니다.':'');
+ $('dateHelp').textContent=(lunar?'입력한 숫자를 음력 날짜로 해석합니다. 예: 2026-01-01. 양력으로 환산해 표시합니다(2050년까지 지원). ':'날짜 미정은 비워 두세요. ') + ($('taskMonthly').checked?'매달 반복합니다. 완료하면 다음 회차로 넘어가고, 삭제하면 모든 회차가 사라집니다. 없는 날짜는 건너뜁니다.':$('taskYearly').checked?'매년 반복은 첫 입력 연도부터 표시하며, 없는 날짜(윤달·2월 29일)는 그해에 건너뜁니다.':'');
 }
 $('taskLunar').addEventListener('change',syncDateLimits); for (const [id,other] of [['taskYearly','taskMonthly'],['taskMonthly','taskYearly']]) {
   $(id).addEventListener('change',()=>{ if($(id).checked) $(other).checked=false; syncDateLimits(); });
@@ -615,7 +718,7 @@ swipeSurface.addEventListener('touchend', e => { if (!calendarTouch || !e.change
 swipeSurface.addEventListener('touchcancel', () => { calendarTouch = null; }, { passive: true });
 swipeSurface.addEventListener('click', e => { if (Date.now() < suppressCalendarClickUntil) { e.preventDefault(); e.stopPropagation(); } }, true);
 
-function taskDateLabel(t, which) { const d=taskDates(t)[which]; return d ? (t.is_lunar ? `음력 ${d}${t.lunar_leap ? ' (윤달)' : ''}` : formatDay(d)) + (t[which === 'start' ? 'start_time' : 'due_time'] ? ' ' + t[which === 'start' ? 'start_time' : 'due_time'].slice(0,5) : '') : '미정'; }
+function taskDateLabel(t, which) { const d=taskDates(t)[which]; return d ? (t.is_lunar ? `음력 ${d}${endpointLeap(t,which) ? ' (윤달)' : ''}` : formatDay(d)) + (t[which === 'start' ? 'start_time' : 'due_time'] ? ' ' + t[which === 'start' ? 'start_time' : 'due_time'].slice(0,5) : '') : '미정'; }
 async function loadHolidays(year) {
  if(holidayYears.has(year) || !state.user) return;
  holidayYears.set(year,{loading:true,rows:[]});

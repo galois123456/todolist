@@ -136,6 +136,11 @@ body,#app{width:100%;max-width:100%}
 }
 .task-card{min-height:59px;padding-block:6px}
 .task-card.done{min-height:49px}
+.task-actions .delete-series{padding:8px 10px;font-size:.85rem}
+:root[data-theme=dark] .task-actions .delete-series{background:#48272d;color:#fca5a5}
+@media(max-width:760px){
+ .task-actions:has(.delete-series) button{font-size:.88rem;padding:7px 9px;min-height:44px}
+}
 @media(min-width:1280px){.desktop-workspace .task-card{padding-block:6px}}
 #settingsPreferencesStatus:empty{display:none}
 @media(max-width:760px){

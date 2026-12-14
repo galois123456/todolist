@@ -1,5 +1,5 @@
 import KoreanLunarCalendar from 'korean-lunar-calendar';
-import { monthlyOccurrence } from './monthly-repeat.js';
+import { monthlyOccurrence, endpointLeap } from './monthly-repeat.js';
 export function localDate(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 export function resolveDate(value, lunar=false, leap=false, year=null) {
   if (!value) return null;
@@ -9,8 +9,11 @@ export function resolveDate(value, lunar=false, leap=false, year=null) {
   const date=new Date(yy,m-1,d); if(date.getFullYear()!==yy||date.getMonth()!==m-1||date.getDate()!==d) throw new Error('존재하지 않는 날짜입니다.'); return localDate(date);
 }
 export function taskDates(task) {return {start:task.is_lunar?task.lunar_start:task.start_date,due:task.is_lunar?task.lunar_due:task.due_date};}
-export function validateTaskDates(task) {
- const {start,due}=taskDates(task); const a=resolveDate(start,task.is_lunar,task.lunar_leap),b=resolveDate(due,task.is_lunar,task.lunar_leap);
+export function validateTaskDates(task, saved=task) {
+ const {start,due}=taskDates(task);
+ const leap=side=>task.monthly_repeat && task.lunar_leap && saved?.lunar_leap &&
+   saved['lunar_'+side]===task['lunar_'+side] ? endpointLeap(saved,side) : task.lunar_leap;
+ const a=resolveDate(start,task.is_lunar,leap('start')),b=resolveDate(due,task.is_lunar,leap('due'));
  if(a&&b&&a>b) throw new Error('마감일은 시작일보다 빠를 수 없습니다.');
  if(task.monthly_repeat && task.yearly_repeat) throw new Error('매달 반복과 매년 반복 중 하나만 선택하세요.');
  if(task.monthly_repeat&&!a&&!b) throw new Error('매달 반복하려면 시작일 또는 마감일을 입력하세요.');
